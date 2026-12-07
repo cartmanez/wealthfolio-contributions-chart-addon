@@ -1,0 +1,51 @@
+{
+  "id": "contributions-chart",
+  "name": "Contributions Chart",
+  "version": "1.1.0",
+  "description": "Monthly and annual contributions chart with optional cumulative and total account value overlays.",
+  "author": "Self-Hosted Custom",
+  "main": "dist/addon.js",
+  "sdkVersion": "3.13.0",
+  "minWealthfolioVersion": "3.13.0",
+  "enabled": true,
+  "contributes": {
+    "routes": [
+      {
+        "id": "contributions-chart"
+      }
+    ],
+    "links": {
+      "sidebar": [
+        {
+          "id": "contributions-chart",
+          "route": "contributions-chart",
+          "label": "Contributions",
+          "icon": "chart-bar",
+          "order": 25
+        }
+      ]
+    }
+  },
+  "permissions": [
+    {
+      "category": "activities",
+      "functions": ["getAll"],
+      "purpose": "Read deposit and withdrawal transactions"
+    },
+    {
+      "category": "accounts",
+      "functions": ["getAll"],
+      "purpose": "Filter contributions by account"
+    },
+    {
+      "category": "portfolio",
+      "functions": ["getHistoricalValuations", "getLatestValuations"],
+      "purpose": "Show historical total value for the selected accounts"
+    },
+    {
+      "category": "settings",
+      "functions": ["get"],
+      "purpose": "Format values in base currency"
+    }
+  ]
+}
