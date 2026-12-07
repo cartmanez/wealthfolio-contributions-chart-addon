@@ -1,7 +1,7 @@
 {
   "id": "contributions-chart",
   "name": "Contributions Chart",
-  "version": "1.1.0",
+  "version": "0.0.1",
   "description": "Monthly and annual contributions chart with optional cumulative and total account value overlays.",
   "author": "Self-Hosted Custom",
   "main": "dist/addon.js",
