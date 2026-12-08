@@ -1,7 +1,7 @@
 {
   "id": "contributions-chart",
   "name": "Contributions Chart",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Monthly and annual contributions chart with optional cumulative and total account value overlays.",
   "author": "Self-Hosted Custom",
   "main": "dist/addon.js",
@@ -46,6 +46,11 @@
       "category": "settings",
       "functions": ["get"],
       "purpose": "Format values in base currency"
+    },
+    {
+      "category": "currency",
+      "functions": ["getRatesForDates"],
+      "purpose": "Convert contribution amounts to base currency using dated exchange rates"
     }
   ]
 }

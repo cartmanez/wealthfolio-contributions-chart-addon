@@ -88,6 +88,7 @@ interface AccountItem {
 interface ContributionEvent {
   accountId: string;
   date: Date;
+  currency: string;
   type: 'DEPOSIT' | 'WITHDRAWAL';
   amount: number;
   signed: number;
@@ -625,7 +626,7 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
     selectedAccountIdSet,
   ]);
 
-  const contributionEvents = useMemo<ContributionEvent[]>(() => {
+  const rawContributionEvents = useMemo<ContributionEvent[]>(() => {
     const selectedGroup = getAccountGroupFromFilterValue(selectedAccount);
     const selectedGroupAccountIds = selectedGroup
       ? new Set(
@@ -663,6 +664,11 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
         return {
           accountId: activity.accountId,
           date,
+          currency:
+            activity.currency?.trim() ||
+            accounts.find((account) => account.id === activity.accountId)
+              ?.currency ||
+            '',
           type,
           amount,
           signed: type === 'DEPOSIT' ? amount : -amount,
@@ -670,7 +676,129 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
       })
       .filter((event): event is ContributionEvent => event !== null)
       .sort((a, b) => a.date.getTime() - b.date.getTime());
-  }, [activities, accountGroups, selectedAccount, selectedAccountIdSet]);
+  }, [
+    activities,
+    accountGroups,
+    selectedAccount,
+    selectedAccountIdSet,
+    accounts,
+    baseCurrency,
+  ]);
+  const [contributionEvents, setContributionEvents] = useState<
+    ContributionEvent[]
+  >([]);
+  const [currencyConversionLoading, setCurrencyConversionLoading] =
+    useState(false);
+  const [currencyConversionError, setCurrencyConversionError] = useState<
+    string | null
+  >(null);
+  const [unconvertedEventCount, setUnconvertedEventCount] = useState(0);
+
+  useEffect(() => {
+    let mounted = true;
+
+    if (rawContributionEvents.length === 0) {
+      setContributionEvents([]);
+      setCurrencyConversionLoading(false);
+      setCurrencyConversionError(null);
+      setUnconvertedEventCount(0);
+      return () => {
+        mounted = false;
+      };
+    }
+
+    setCurrencyConversionLoading(true);
+    setCurrencyConversionError(null);
+    setUnconvertedEventCount(0);
+
+    const requests = Array.from(
+      new Map(
+        rawContributionEvents
+          .filter(
+            (event) =>
+              event.currency !== '' &&
+              event.currency.toUpperCase() !== baseCurrency.toUpperCase(),
+          )
+          .map((event) => {
+            const date = format(event.date, 'yyyy-MM-dd');
+            const key = `${event.currency.toUpperCase()}:${date}`;
+            return [
+              key,
+              {
+                fromCurrency: event.currency,
+                toCurrency: baseCurrency,
+                date,
+              },
+            ] as const;
+          }),
+      ).values(),
+    );
+
+    const ratesPromise =
+      requests.length > 0
+        ? ctx.api.exchangeRates.getRatesForDates(requests)
+        : Promise.resolve([]);
+
+    ratesPromise
+      .then((results) => {
+        if (!mounted) return;
+
+        const ratesByRequest = new Map(
+          results.map((result) => [
+            `${result.fromCurrency.toUpperCase()}:${result.date}`,
+            result.rate,
+          ]),
+        );
+        let unconvertedCount = 0;
+        const convertedEvents = rawContributionEvents.flatMap((event) => {
+          if (event.currency.toUpperCase() === baseCurrency.toUpperCase()) {
+            return [event];
+          }
+
+          const date = format(event.date, 'yyyy-MM-dd');
+          const rate = ratesByRequest.get(
+            `${event.currency.toUpperCase()}:${date}`,
+          );
+          if (
+            rate === null ||
+            rate === undefined ||
+            !Number.isFinite(rate) ||
+            rate <= 0
+          ) {
+            unconvertedCount += 1;
+            return [];
+          }
+
+          const amount = event.amount * rate;
+          return [
+            {
+              ...event,
+              amount,
+              signed: event.signed * rate,
+              currency: baseCurrency,
+            },
+          ];
+        });
+
+        setContributionEvents(convertedEvents);
+        setUnconvertedEventCount(unconvertedCount);
+        setCurrencyConversionLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (!mounted) return;
+        setContributionEvents([]);
+        setCurrencyConversionError(
+          error instanceof Error
+            ? error.message
+            : 'Unable to load currency exchange rates.',
+        );
+        setCurrencyConversionLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [ctx, rawContributionEvents, baseCurrency]);
   const accountBreakdownActive =
     showAccountBreakdown && chartAccountIds.length > 1;
 
@@ -1226,6 +1354,26 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
           Could not load contribution data: {loadError}
         </div>
       )}
+      {currencyConversionError && (
+        <div
+          className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive"
+          role="alert"
+        >
+          Could not convert contribution amounts to {baseCurrency}:{' '}
+          {currencyConversionError}
+        </div>
+      )}
+      {unconvertedEventCount > 0 && (
+        <div
+          className="rounded-md border border-amber-500/50 bg-amber-500/10 p-4 text-sm"
+          role="status"
+        >
+          {unconvertedEventCount} contribution
+          {unconvertedEventCount === 1 ? '' : 's'} could not be converted to{' '}
+          {baseCurrency} and {unconvertedEventCount === 1 ? 'was' : 'were'} omitted
+          from the chart.
+        </div>
+      )}
       {settingsError && (
         <div
           className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive"
@@ -1340,9 +1488,13 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
           </div>
         </CardHeader>
         <CardContent className="p-2 sm:p-6">
-          {loading ? (
+          {loading || currencyConversionLoading ? (
             <div className="flex h-80 items-center justify-center text-sm text-muted-foreground">
               Loading contributions…
+            </div>
+          ) : currencyConversionError ? (
+            <div className="flex h-80 items-center justify-center text-sm text-muted-foreground">
+              Contribution chart is unavailable until currency conversion succeeds.
             </div>
           ) : chartData.length === 0 ? (
             <div className="flex h-80 items-center justify-center text-sm text-muted-foreground">
