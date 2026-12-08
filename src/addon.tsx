@@ -275,6 +275,8 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
   const [showAccountBreakdown, setShowAccountBreakdown] = useState(false);
   const [preset, setPreset] = useState<PeriodPreset>('1Y');
   const [anchorDate, setAnchorDate] = useState(() => new Date());
+  const today = startOfDay(new Date());
+  const todayString = format(today, 'yyyy-MM-dd');
   const [customStart, setCustomStart] = useState(() =>
     format(subYears(new Date(), 1), 'yyyy-MM-dd'),
   );
@@ -403,9 +405,13 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
             throw new Error('The saved chart period has an invalid format.');
           }
           setPreset(parsed.preset);
-          setAnchorDate(new Date(parsed.anchorDate));
-          setCustomStart(parsed.customStart);
-          setCustomEnd(parsed.customEnd);
+          setAnchorDate(minDate([new Date(parsed.anchorDate), new Date()]));
+          setCustomStart(
+            parsed.customStart > todayString ? todayString : parsed.customStart,
+          );
+          setCustomEnd(
+            parsed.customEnd > todayString ? todayString : parsed.customEnd,
+          );
         }
         setCanPersistPeriodSelection(true);
         setPeriodSelectionReady(true);
@@ -755,33 +761,54 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
     if (preset === 'ALL') return;
     if (preset === 'CUSTOM') {
       const span = Math.max(1, differenceInDays(endDate, startDate) + 1);
-      setCustomStart(format(addDays(startDate, direction * span), 'yyyy-MM-dd'));
-      setCustomEnd(format(addDays(endDate, direction * span), 'yyyy-MM-dd'));
+      let nextStart = addDays(startDate, direction * span);
+      let nextEnd = addDays(endDate, direction * span);
+      if (direction > 0 && nextEnd > endOfDay(today)) {
+        nextEnd = today;
+        nextStart = addDays(nextEnd, -(span - 1));
+      }
+      setCustomStart(format(nextStart, 'yyyy-MM-dd'));
+      setCustomEnd(format(nextEnd, 'yyyy-MM-dd'));
       return;
     }
 
     setAnchorDate((previous) => {
+      let next: Date;
       switch (preset) {
         case '1D':
-          return addDays(previous, direction);
+          next = addDays(previous, direction);
+          break;
         case '1W':
-          return addDays(previous, direction * 7);
+          next = addDays(previous, direction * 7);
+          break;
         case '1M':
-          return addMonths(previous, direction);
+          next = addMonths(previous, direction);
+          break;
         case '3M':
-          return addMonths(previous, direction * 3);
+          next = addMonths(previous, direction * 3);
+          break;
         case '6M':
-          return addMonths(previous, direction * 6);
+          next = addMonths(previous, direction * 6);
+          break;
         case 'YTD':
         case '1Y':
-          return addYears(previous, direction);
+          next = addYears(previous, direction);
+          break;
         case '5Y':
-          return addYears(previous, direction * 5);
+          next = addYears(previous, direction * 5);
+          break;
         default:
           return previous;
       }
+      return direction > 0 ? minDate([next, new Date()]) : next;
     });
   };
+
+  const canStepForward =
+    preset !== 'ALL' &&
+    (preset === 'CUSTOM'
+      ? endDate < endOfDay(today)
+      : startOfDay(anchorDate) < today);
 
   const chartData = useMemo<ChartBucket[]>(() => {
     if (startDate > endDate) return [];
@@ -988,7 +1015,9 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
       currency: baseCurrency,
       maximumFractionDigits: detailed ? 2 : 0,
       ...(detailed ? { minimumFractionDigits: 2 } : {}),
-    }).format(value);
+    }).format(
+      Math.abs(value) < (detailed ? 0.005 : 0.5) ? 0 : value,
+    );
   const formatAxisCurrency = (value: number) =>
     new Intl.NumberFormat(undefined, {
       style: 'currency',
@@ -1137,7 +1166,7 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
               <button
                 type="button"
                 aria-label="Next period"
-                disabled={!periodSelectionReady || preset === 'ALL'}
+                disabled={!periodSelectionReady || !canStepForward}
                 className="rounded border p-2 disabled:cursor-not-allowed disabled:opacity-40"
                 onClick={() => handleStep(1)}
               >
@@ -1155,8 +1184,15 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
                   className="rounded border bg-background px-2 py-1"
                   type="date"
                   disabled={!periodSelectionReady}
+                  max={todayString}
                   value={customStart}
-                  onChange={(event) => setCustomStart(event.target.value)}
+                  onChange={(event) =>
+                    setCustomStart(
+                      event.target.value > todayString
+                        ? todayString
+                        : event.target.value,
+                    )
+                  }
                 />
               </label>
               <label className="flex items-center gap-2">
@@ -1166,8 +1202,15 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
                   className="rounded border bg-background px-2 py-1"
                   type="date"
                   disabled={!periodSelectionReady}
+                  max={todayString}
                   value={customEnd}
-                  onChange={(event) => setCustomEnd(event.target.value)}
+                  onChange={(event) =>
+                    setCustomEnd(
+                      event.target.value > todayString
+                        ? todayString
+                        : event.target.value,
+                    )
+                  }
                 />
               </label>
             </div>
@@ -1307,58 +1350,6 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
             </div>
           ) : (
             <>
-              <div className="mb-3 flex flex-wrap gap-4 text-sm">
-                {accountBreakdownActive
-                  ? chartAccountIds.map((accountId, index) => {
-                      const account = accounts.find(
-                        (item) => item.id === accountId,
-                      );
-                      return (
-                        <span
-                          key={accountId}
-                          className="flex items-center gap-2"
-                        >
-                          <span
-                            className="h-3 w-3 rounded-sm"
-                            style={{
-                              backgroundColor: getAccountChartColor(index),
-                            }}
-                          />
-                          {account?.name ?? accountId}
-                        </span>
-                      );
-                    })
-                  : (
-                      <span className="flex items-center gap-2">
-                        <span
-                          className="h-3 w-3 rounded-sm"
-                          style={{ backgroundColor: 'var(--chart-1)' }}
-                        />
-                        Net contributions (deposits − withdrawals)
-                      </span>
-                    )}
-                {showCumulative && (
-                  <span className="flex items-center gap-2">
-                    <span
-                      className="h-0.5 w-3"
-                      style={{ backgroundColor: 'var(--chart-2)' }}
-                    />
-                    Cumulative contributions
-                  </span>
-                )}
-                {showAccountValue && (
-                  <span className="flex items-center gap-2">
-                    <span
-                      className="h-3 w-3 rounded-sm"
-                      style={{
-                        backgroundColor: 'var(--chart-3)',
-                        opacity: 0.65,
-                      }}
-                    />
-                    Total accounts value
-                  </span>
-                )}
-              </div>
               {accountValueLoading && (
                 <p className="mb-2 text-sm text-muted-foreground">
                   Loading account value history…
@@ -1430,12 +1421,80 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
                       />
                     )}
                     <Tooltip
-                      formatter={(value) =>
-                        value === null || value === undefined
-                          ? 'No data'
-                          : formatCurrency(Number(value), true)
-                      }
-                      labelFormatter={(label) => String(label)}
+                      content={({ active, payload, label }) => {
+                        if (!active || !payload?.length) return null;
+
+                        const overlayEntries = payload.filter(
+                          (entry) =>
+                            entry.name === 'Cumulative contributions' ||
+                            entry.name === 'Total accounts value',
+                        );
+                        const accountEntries = payload.filter(
+                          (entry) =>
+                            entry.name !== 'Cumulative contributions' &&
+                            entry.name !== 'Total accounts value',
+                        );
+
+                        return (
+                          <div className="min-w-40 rounded-md border bg-background p-3 text-sm shadow-md">
+                            <p className="mb-2 font-medium">{String(label)}</p>
+                            <div className="space-y-1">
+                              {accountEntries.map((entry, index) => (
+                                <div
+                                  key={`${String(entry.name)}-${index}`}
+                                  className="flex items-center justify-between gap-4"
+                                >
+                                  <span className="flex items-center gap-2">
+                                    <span
+                                      className="h-2.5 w-2.5 rounded-sm"
+                                      style={{ backgroundColor: entry.color }}
+                                    />
+                                    {entry.name}
+                                  </span>
+                                  <span>
+                                    {entry.value === null ||
+                                    entry.value === undefined
+                                      ? 'No data'
+                                      : formatCurrency(
+                                          Number(entry.value),
+                                          true,
+                                        )}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                            {overlayEntries.length > 0 && (
+                              <div className="mt-2 space-y-1 border-t pt-2">
+                                {overlayEntries.map((entry, index) => (
+                                  <div
+                                    key={`${String(entry.name)}-${index}`}
+                                    className="flex items-center justify-between gap-4"
+                                  >
+                                    <span className="flex items-center gap-2">
+                                      <span
+                                        className="h-0.5 w-3"
+                                        style={{
+                                          backgroundColor: entry.color,
+                                        }}
+                                      />
+                                      {entry.name}
+                                    </span>
+                                    <span>
+                                      {entry.value === null ||
+                                      entry.value === undefined
+                                        ? 'No data'
+                                        : formatCurrency(
+                                            Number(entry.value),
+                                            true,
+                                          )}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }}
                     />
                     {showAccountValue && (
                       <Area
@@ -1497,6 +1556,58 @@ function ContributionsPage({ ctx }: { ctx: AddonContext }) {
                     )}
                   </ComposedChart>
                 </ResponsiveContainer>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-4 text-sm">
+                {accountBreakdownActive
+                  ? chartAccountIds.map((accountId, index) => {
+                      const account = accounts.find(
+                        (item) => item.id === accountId,
+                      );
+                      return (
+                        <span
+                          key={accountId}
+                          className="flex items-center gap-2"
+                        >
+                          <span
+                            className="h-3 w-3 rounded-sm"
+                            style={{
+                              backgroundColor: getAccountChartColor(index),
+                            }}
+                          />
+                          {account?.name ?? accountId}
+                        </span>
+                      );
+                    })
+                  : (
+                      <span className="flex items-center gap-2">
+                        <span
+                          className="h-3 w-3 rounded-sm"
+                          style={{ backgroundColor: 'var(--chart-1)' }}
+                        />
+                        Net contributions (deposits − withdrawals)
+                      </span>
+                    )}
+                {showCumulative && (
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="h-0.5 w-3"
+                      style={{ backgroundColor: 'var(--chart-2)' }}
+                    />
+                    Cumulative contributions
+                  </span>
+                )}
+                {showAccountValue && (
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="h-3 w-3 rounded-sm"
+                      style={{
+                        backgroundColor: 'var(--chart-3)',
+                        opacity: 0.65,
+                      }}
+                    />
+                    Total accounts value
+                  </span>
+                )}
               </div>
             </>
           )}
